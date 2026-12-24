@@ -1,0 +1,104 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - name: lib matches src
+        run: |
+          npm run build
+          git diff --exit-code lib
+  app:
+    name: app (React Native ${{ matrix.rn }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        rn: ['0.73.11', '0.76.9', '0.89.1']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: package
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Create an app that uses the package
+        run: |
+          case ${{ matrix.rn }} in
+            0.73.*) npx --yes react-native@${{ matrix.rn }} init Demo --version ${{ matrix.rn }} --skip-install --skip-git-init ;;
+            *) npx --yes @react-native-community/cli@latest init Demo --version ${{ matrix.rn }} --skip-install --skip-git-init ;;
+          esac
+          (cd package && npm pack --ignore-scripts --pack-destination ..)
+          cd Demo
+          npm install --no-audit --no-fund
+          npm install --no-audit --no-fund ../react-native-wireguard-vpn-*.tgz
+          if [ -e node_modules/expo ]; then echo "Expo was installed into a bare app"; exit 1; fi
+          cp ../package/.github/e2e/App.tsx App.tsx
+      - name: Build
+        working-directory: Demo/android
+        run: ./gradlew assembleRelease --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a,x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.rn }}
+          path: Demo/android/app/build/outputs/apk/release/app-release.apk
+      - name: Check 16 KB page support
+        working-directory: Demo
+        env:
+          # React Native's own libraries are aligned from 0.77.
+          WHOLE_APP: ${{ matrix.rn == '0.89.1' }}
+        run: |
+          npx --yes so16k android/app/build/outputs/apk/release/app-release.apk --json --all > report.json || true
+          node -e '
+            const all = require("./report.json").libraries;
+            for (const l of all) console.log(l.status, l.abi, l.path, l.detail || "");
+            const wireguard = all.filter((l) => /libwg/.test(l.path));
+            if (!wireguard.length) throw new Error("no WireGuard libraries in the APK");
+            if (wireguard.some((l) => /LOAD/.test(l.detail || ""))) throw new Error("WireGuard is not 16 KB aligned");
+            if (process.env.WHOLE_APP === "true" && all.some((l) => l.status === "fail")) throw new Error("the app is not 16 KB ready");
+          '
+  tunnel:
+    name: tunnel (React Native ${{ matrix.apk }}, API ${{ matrix.api }}, ${{ matrix.page }} pages)
+    needs: app
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { apk: 0.89.1, api: 35, target: google_apis_ps16k, page: 16384 }
+          - { apk: 0.89.1, api: 36, target: google_apis_ps16k, page: 16384 }
+          - { apk: 0.89.1, api: 35, target: google_apis, page: 4096 }
+          - { apk: 0.76.9, api: 34, target: google_apis, page: 4096 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-${{ matrix.apk }}
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: x86_64
+          script: bash .github/e2e/run.sh app-release.apk ${{ matrix.page }}

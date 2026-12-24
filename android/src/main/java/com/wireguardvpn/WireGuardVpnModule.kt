@@ -2,6 +2,7 @@ package com.wireguardvpn
 
 import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import com.wireguard.android.backend.BackendException
 import com.wireguard.android.backend.GoBackend
 import com.wireguard.config.Config
 import com.wireguard.config.Interface
@@ -65,11 +66,7 @@ class WireGuardVpnModule(reactContext: ReactApplicationContext) : ReactContextBa
     @ReactMethod
     fun connect(config: ReadableMap, promise: Promise) {
         try {
-            println("Starting VPN connection process...")
-            println("Received config: $config")
-            
             if (backend == null) {
-                println("Backend is null, initializing...")
                 backend = GoBackend(reactApplicationContext)
             }
             
@@ -78,12 +75,10 @@ class WireGuardVpnModule(reactContext: ReactApplicationContext) : ReactContextBa
             // Parse private key
             val privateKey = config.getString("privateKey") ?: throw Exception("Private key is required")
             try {
-                println("Parsing private key: $privateKey")
                 interfaceBuilder.parsePrivateKey(privateKey)
-                println("Private key parsed successfully")
-            } catch (e: ParseException) {
-                println("Failed to parse private key: ${e.message}")
-                throw Exception("Invalid private key format: ${e.message}, Key: $privateKey")
+            } catch (e: Exception) {
+                // Never put a key in a message: apps log and report their errors.
+                throw Exception("Invalid private key: expected 32 bytes in base64")
             }
             
             // Interface address: client's VPN tunnel IP (e.g. 10.64.0.1/32). Do NOT use allowedIPs here
@@ -118,15 +113,12 @@ class WireGuardVpnModule(reactContext: ReactApplicationContext) : ReactContextBa
             if (config.hasKey("dns")) {
                 val dnsServers = config.getArray("dns")?.toArrayList()
                 try {
-                    println("Parsing DNS servers: $dnsServers")
                     dnsServers?.forEach { dns ->
                         (dns as? String)?.let { dnsString ->
                             interfaceBuilder.addDnsServer(InetAddress.getByName(dnsString))
                         }
                     }
-                    println("DNS servers parsed successfully")
                 } catch (e: Exception) {
-                    println("Failed to parse DNS servers: ${e.message}")
                     throw Exception("Invalid DNS server format: ${e.message}, DNS: $dnsServers")
                 }
             }
@@ -145,27 +137,21 @@ class WireGuardVpnModule(reactContext: ReactApplicationContext) : ReactContextBa
             // Parse public key
             val publicKey = config.getString("publicKey") ?: throw Exception("Public key is required")
             try {
-                println("Parsing public key: $publicKey")
                 peerBuilder.parsePublicKey(publicKey)
-                println("Public key parsed successfully")
-            } catch (e: ParseException) {
-                println("Failed to parse public key: ${e.message}")
-                throw Exception("Invalid public key format: ${e.message}, Key: $publicKey")
+            } catch (e: Exception) {
+                throw Exception("Invalid public key: expected 32 bytes in base64")
             }
             
             // Parse preshared key if provided
             if (config.hasKey("presharedKey")) {
                 val presharedKey = config.getString("presharedKey")
                 try {
-                    println("Parsing preshared key: $presharedKey")
                     presharedKey?.let { keyString ->
                         val key = Key.fromBase64(keyString)
                         peerBuilder.setPreSharedKey(key)
                     }
-                    println("Preshared key parsed successfully")
                 } catch (e: Exception) {
-                    println("Failed to parse preshared key: ${e.message}")
-                    throw Exception("Invalid preshared key format: ${e.message}, Key: $presharedKey")
+                    throw Exception("Invalid preshared key: expected 32 bytes in base64")
                 }
             }
             
@@ -177,11 +163,8 @@ class WireGuardVpnModule(reactContext: ReactApplicationContext) : ReactContextBa
             }
             val endpoint = "$serverAddress:$serverPort"
             try {
-                println("Parsing endpoint: $endpoint")
                 peerBuilder.parseEndpoint(endpoint)
-                println("Endpoint parsed successfully")
             } catch (e: ParseException) {
-                println("Failed to parse endpoint: ${e.message}")
                 throw Exception("Invalid endpoint format: ${e.message}, Endpoint: $endpoint")
             }
 
@@ -194,30 +177,21 @@ class WireGuardVpnModule(reactContext: ReactApplicationContext) : ReactContextBa
                 throw Exception("Invalid peer allowedIP format: ${e.message}. Use ::/0 for IPv6 default, not ::0/0. IPs: $normalizedAllowedIPs")
             }
 
-            println("Building WireGuard config...")
             val configBuilder = Config.Builder()
             configBuilder.setInterface(interfaceBuilder.build())
             configBuilder.addPeer(peerBuilder.build())
 
             this.config = configBuilder.build()
-            println("WireGuard config built successfully")
 
             this.tunnel = object : Tunnel {
                 override fun getName(): String = "WireGuardTunnel"
                 override fun onStateChange(newState: Tunnel.State) {
-                    println("WireGuard tunnel state changed to: $newState")
                     val (tunnelState, simpleStatus, isConnected) = mapTunnelState(newState)
                     emitVpnState(tunnelState, simpleStatus, isConnected)
                 }
             }
 
             try {
-                println("Checking backend and tunnel state...")
-                println("Backend initialized: $backend")
-                println("Tunnel initialized: $tunnel")
-                println("Config ready: $config")
-
-                println("Attempting to set tunnel state to UP...")
                 if (backend == null) {
                     throw Exception("Backend is null")
                 }
@@ -228,14 +202,15 @@ class WireGuardVpnModule(reactContext: ReactApplicationContext) : ReactContextBa
                     throw Exception("Config is null")
                 }
                 backend?.setState(tunnel!!, Tunnel.State.UP, this.config!!)
-                println("Successfully set tunnel state to UP")
                 promise.resolve(null)
+            } catch (e: BackendException) {
+                val hint = if (e.reason == BackendException.Reason.VPN_NOT_AUTHORIZED) {
+                    ": the user has not allowed this app to create a VPN (see VpnService.prepare)"
+                } else ""
+                throw Exception("${e.reason}$hint", e.cause)
             } catch (e: Exception) {
                 val msg = e.message ?: e.toString()
                 val causeMsg = e.cause?.message
-                println("Failed to set tunnel state: $msg")
-                if (causeMsg != null) println("Cause: $causeMsg")
-                e.printStackTrace()
                 throw Exception(if (causeMsg != null) "$msg: $causeMsg" else msg)
             }
         } catch (e: Exception) {
@@ -248,8 +223,6 @@ class WireGuardVpnModule(reactContext: ReactApplicationContext) : ReactContextBa
                     append(". Tip: ensure 'address' is a tunnel CIDR like 10.64.0.1/32, not 0.0.0.0/0; use allowedIPs only for routing.")
                 }
             }
-            println("Connection failed: $fullMsg")
-            e.printStackTrace()
             promise.reject("CONNECT_ERROR", fullMsg)
         }
     }

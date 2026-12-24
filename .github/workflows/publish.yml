@@ -1,0 +1,31 @@
+name: Publish
+# npm trusted publishing: no token is stored. The first version is published by hand, because npm
+# only lets an existing package name this workflow as its publisher.
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm test
+      - name: Publish, unless this version is already on npm
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          test "v$version" = "$TAG"
+          if npm view "react-native-wireguard-vpn@$version" version 2>/dev/null | grep -q .; then
+            echo "react-native-wireguard-vpn@$version is already published"
+          else
+            npm publish
+          fi
