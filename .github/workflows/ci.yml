@@ -20,18 +20,13 @@ jobs:
           npm run build
           git diff --exit-code lib
   app:
-    name: app (${{ matrix.rn }}, ${{ matrix.package }})
+    name: app (React Native ${{ matrix.rn }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         rn: ['0.73.11', '0.76.9', '0.89.1']
-        package: [local]
-        include:
-          # Temporary: shows that the checks below catch the problems in 1.0.22.
-          - { rn: '0.73.11', package: published }
-          - { rn: '0.76.9', package: published }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,25 +44,18 @@ jobs:
             0.73.*) npx --yes react-native@${{ matrix.rn }} init Demo --version ${{ matrix.rn }} --skip-install --skip-git-init ;;
             *) npx --yes @react-native-community/cli@latest init Demo --version ${{ matrix.rn }} --skip-install --skip-git-init ;;
           esac
-          if [ ${{ matrix.package }} = local ]; then
-            (cd package && npm pack --ignore-scripts --pack-destination ..)
-            spec=$(ls "$PWD"/react-native-wireguard-vpn-*.tgz)
-          else
-            spec=react-native-wireguard-vpn@1.0.22
-          fi
+          (cd package && npm pack --ignore-scripts --pack-destination ..)
           cd Demo
           npm install --no-audit --no-fund
-          npm install --no-audit --no-fund "$spec"
-          if [ ${{ matrix.package }} = local ] && [ -e node_modules/expo ]; then
-            echo "Expo was installed into a bare app"; exit 1
-          fi
+          npm install --no-audit --no-fund ../react-native-wireguard-vpn-*.tgz
+          if [ -e node_modules/expo ]; then echo "Expo was installed into a bare app"; exit 1; fi
           cp ../package/.github/e2e/App.tsx App.tsx
       - name: Build
         working-directory: Demo/android
         run: ./gradlew assembleRelease --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a,x86_64
       - uses: actions/upload-artifact@v4
         with:
-          name: apk-${{ matrix.rn }}-${{ matrix.package }}
+          name: apk-${{ matrix.rn }}
           path: Demo/android/app/build/outputs/apk/release/app-release.apk
       - name: Check 16 KB page support
         working-directory: Demo
@@ -85,7 +73,7 @@ jobs:
             if (process.env.WHOLE_APP === "true" && all.some((l) => l.status === "fail")) throw new Error("the app is not 16 KB ready");
           '
   tunnel:
-    name: tunnel (${{ matrix.apk }}, ${{ matrix.page }} pages)
+    name: tunnel (React Native ${{ matrix.apk }}, API ${{ matrix.api }}, ${{ matrix.page }} pages)
     needs: app
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -94,9 +82,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { apk: 0.89.1-local, api: 35, target: google_apis_ps16k, page: 16384 }
-          - { apk: 0.76.9-local, api: 34, target: google_apis, page: 4096 }
-          - { apk: 0.76.9-published, api: 34, target: google_apis, page: 4096 }
+          - { apk: 0.89.1, api: 35, target: google_apis_ps16k, page: 16384 }
+          - { apk: 0.89.1, api: 36, target: google_apis_ps16k, page: 16384 }
+          - { apk: 0.89.1, api: 35, target: google_apis, page: 4096 }
+          - { apk: 0.76.9, api: 34, target: google_apis, page: 4096 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

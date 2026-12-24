@@ -8,7 +8,9 @@ absent() { ! grep -qF -- "$1" logcat.txt; }
 
 check "page size is $2" [ "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = "$2" ]
 adb install "$1" || exit 1
-adb shell appops set com.demo ACTIVATE_VPN allow
+adb shell appops set com.demo ACTIVATE_VPN allow; echo "appops set: $?"
+echo "appops get: $(adb shell appops get com.demo ACTIVATE_VPN)"
+sleep 5; echo "appops after 5s: $(adb shell appops get com.demo ACTIVATE_VPN)"
 adb logcat -G 8M
 adb logcat -c
 adb shell monkey -p com.demo -c android.intent.category.LAUNCHER 1 >/dev/null
@@ -17,6 +19,8 @@ for _ in $(seq 60); do
   grep -q 'WGTEST done' logcat.txt && break
   sleep 2
 done
+echo "appops at end: $(adb shell appops get com.demo ACTIVATE_VPN)"
+grep -aiE 'vpn|appop' logcat.txt | grep -v WGTEST | tail -25
 # The keys are throwaway test values, so the log can be shown.
 grep -aE 'WGTEST|FATAL|AndroidRuntime|dlopen|UnsatisfiedLink|WireGuard' logcat.txt | tail -60
 
