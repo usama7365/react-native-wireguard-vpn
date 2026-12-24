@@ -52,6 +52,6 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
 
 dependencies {
     implementation "com.facebook.react:react-native:+"
-    // 1.0.20250531 is 16 KB page aligned and the last release that supports API 21.
-    implementation 'com.wireguard.android:tunnel:1.0.20250531'
+    // 1.0.20251231 is 16 KB page aligned and the last release that supports API 21.
+    implementation 'com.wireguard.android:tunnel:1.0.20251231'
 }
