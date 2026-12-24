@@ -1,0 +1,31 @@
+name: GitHub Packages
+# Copies each release to GitHub Packages, which only accepts names that start with the owner.
+# npm is the main registry: installing from GitHub Packages needs a GitHub token.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://npm.pkg.github.com
+      - name: Publish, unless this version is already there
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm pkg set name="@${GITHUB_REPOSITORY,,}"
+          npm pkg delete publishConfig
+          spec=$(node -p 'const p = require("./package.json"); `${p.name}@${p.version}`')
+          if npm view "$spec" version 2>/dev/null | grep -q .; then
+            echo "$spec is already published"
+          else
+            npm publish --ignore-scripts --access public
+          fi
