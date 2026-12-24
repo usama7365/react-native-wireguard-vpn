@@ -1,55 +1,59 @@
 # react-native-wireguard-vpn
 
-A React Native module for implementing WireGuard VPN functionality in iOS and Android applications. This package provides a native implementation of WireGuard tunneling with a simple JavaScript interface.
+[![CI](https://github.com/usama7365/react-native-wireguard-vpn/actions/workflows/ci.yml/badge.svg)](https://github.com/usama7365/react-native-wireguard-vpn/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/react-native-wireguard-vpn)](https://www.npmjs.com/package/react-native-wireguard-vpn)
+[![Downloads](https://img.shields.io/npm/dm/react-native-wireguard-vpn)](https://www.npmjs.com/package/react-native-wireguard-vpn)
+[![MIT](https://img.shields.io/badge/license-MIT-lightgrey)](https://github.com/usama7365/react-native-wireguard-vpn/blob/main/LICENSE)
 
-## Requirements
+**Connect a React Native app to a WireGuard server, with one JavaScript API for Android and iOS.**
 
-- React Native >= 0.72.0
-- iOS 12.0 or later
-- Android API level 21 (Android 5.0) or later
-- CocoaPods for iOS development
-- **Not compatible with Expo Go** — use a development build or bare workflow (e.g. `npx expo run:ios` after prebuild).
+```ts
+import WireGuard from 'react-native-wireguard-vpn';
 
-## Installation
-
-```bash
-# Using npm
-npm install react-native-wireguard-vpn --save
-
-# Using yarn
-yarn add react-native-wireguard-vpn
+await WireGuard.initialize();
+await WireGuard.connect({
+  privateKey: 'YOUR_PRIVATE_KEY',
+  publicKey: 'SERVER_PUBLIC_KEY',
+  serverAddress: 'vpn.example.com',
+  serverPort: 51820,
+  address: '10.64.0.2/32',
+  allowedIPs: ['0.0.0.0/0', '::/0'],
+  dns: ['1.1.1.1'],
+});
 ```
 
-### Expo Config Plugin (iOS + Android)
+- **Android:** a complete tunnel, using the official WireGuard library
+- **iOS:** starts and controls a Packet Tunnel extension that you add in Xcode
+- **Google Play's 16 KB page rule:** supported since 1.1.0
+- **Expo:** config plugin included (development builds, not Expo Go)
 
-If you use Expo (prebuild / dev builds), you can enable the library’s config plugin to automatically add the required **Network Extension** iOS entitlements + Info.plist keys.
+> **Update to 1.1.0.** Earlier versions wrote the private key to the Android log, and their WireGuard
+> libraries do not support 16 KB pages. See [Upgrading](#upgrading-to-110).
 
-1. Add the plugin to your `app.json` / `app.config.js`:
+## Install
 
-```json
-{
-  "expo": {
-    "plugins": ["react-native-wireguard-vpn"]
-  }
-}
+```sh
+npm install react-native-wireguard-vpn
 ```
 
-2. Re-run prebuild and rebuild your iOS app (and Android dev build if needed):
+| Needs | Version |
+| --- | --- |
+| React Native | 0.73 or newer |
+| Android | API 21 or newer |
+| iOS | 12.0 or newer, and a paid Apple Developer account for the Network Extension |
 
-```bash
-npx expo prebuild -p ios --clean
-npx expo run:ios --device
-```
+Rebuild the app after installing. Reloading JavaScript is not enough.
 
-Notes:
-- This plugin updates iOS **Info.plist** + **entitlements**.
-- It also ensures required Android **VPN permissions** are present in `AndroidManifest.xml`.
-- The **Packet Tunnel extension target** still needs to be created in Xcode manually (File → New Target → Network Extension → Packet Tunnel Provider).
-- The library’s native iOS code uses the tunnel provider bundle identifier **`com.wireguardvpn.tunnel`** by default. Make sure your Packet Tunnel extension uses the same Bundle Identifier (or update the native code and rebuild).
-- The Expo config plugin does not run in **Expo Go**. Use a development build / `prebuild`.
-- Test on a real device (VPN / Network Extension usually does not work in the simulator).
+### Android
 
-### iOS Setup
+The permissions and the VPN service are added to your app automatically.
+
+Android asks the user once before an app may create a VPN. This package does not show that dialog yet,
+so call [`VpnService.prepare()`](https://developer.android.com/reference/android/net/VpnService#prepare(android.content.Context))
+from your activity before the first `connect()`. Without it, `connect()` fails with
+`VPN_NOT_AUTHORIZED`.
+
+### iOS
 
 1. **Install CocoaPods dependencies** (required for the native module to link):
 ```bash
@@ -75,68 +79,21 @@ cd ios && pod install && cd ..
    - In your **main app target**: Signing & Capabilities → "+" → add **Network Extensions** and enable **Packet Tunnel**.
    - Use a real device for testing; VPN/Network Extension often does not work in the simulator.
 
-### Android Setup
+### Expo
 
-1. Add the following permissions to your AndroidManifest.xml:
-```xml
-<uses-permission android:name="android.permission.INTERNET" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-<uses-permission android:name="android.permission.BIND_VPN_SERVICE" />
-```
-
-2. Update your app's build.gradle to ensure compatibility:
-```gradle
-android {
-    compileSdkVersion 34
-    
-    defaultConfig {
-        minSdkVersion 21
-        targetSdkVersion 34
-    }
+```json
+{
+  "expo": {
+    "plugins": ["react-native-wireguard-vpn"]
+  }
 }
 ```
 
-## Usage
+Then run `npx expo prebuild --clean` and make a development build. The plugin adds the iOS entitlements,
+the Info.plist keys and the Android permissions. It does not create the Packet Tunnel target: do that
+in Xcode, as described above.
 
-```typescript
-import WireGuardVpnModule, { 
-  WireGuardConfig, 
-  WireGuardStatus 
-} from 'react-native-wireguard-vpn';
-
-// Configuration object (e.g. Mullvad-style). Use "address" for your tunnel IP if your provider gives one.
-const config: WireGuardConfig = {
-  privateKey: 'YOUR_PRIVATE_KEY',
-  publicKey: 'SERVER_PUBLIC_KEY',
-  serverAddress: 'SERVER_IP',
-  serverPort: 51820,
-  address: '10.64.0.1/32',  // optional; interface tunnel IP (defaults to 10.64.0.1/32). Use allowedIPs only for routing.
-  allowedIPs: ['0.0.0.0/0', '::/0'],  // use ::/0 for IPv6 default (not ::0/0)
-  dns: ['1.1.1.1'],
-  mtu: 1450,
-  presharedKey: 'OPTIONAL_PRESHARED_KEY' // Optional
-};
-
-// Initialize VPN service
-await WireGuardVpnModule.initialize();
-
-// Connect to VPN
-try {
-  await WireGuardVpnModule.connect(config);
-  console.log('Connected successfully');
-} catch (error) {
-  console.error('Connection failed:', error);
-}
-
-// Check VPN status
-const status: WireGuardStatus = await WireGuardVpnModule.getStatus();
-console.log('VPN Status:', status);
-
-// Disconnect from VPN
-await WireGuardVpnModule.disconnect();
-```
-
-## API Reference
+## API
 
 ### Methods
 
@@ -215,34 +172,41 @@ interface WireGuardStatus {
 }
 ```
 
-## Linking checklist (if you see "doesn't seem to be linked")
+## Upgrading to 1.1.0
 
-- Run **`pod install`** in the `ios` folder (or `npx pod-install` from the project root).
-- **Rebuild the app** after installing the package (e.g. `npx expo run:ios --device` or build from Xcode). A reload is not enough.
-- **Do not use Expo Go.** Use a development build (e.g. `npx expo run:ios` or a custom dev client). This library uses native code and is not available in Expo Go.
-- **Expo (prebuild):** After `npx expo prebuild`, run `pod install` in `ios/` and then `npx expo run:ios`.
+- **Private keys were logged.** Up to 1.0.22, `connect()` printed the whole configuration to the Android
+  log, and an invalid key was repeated in the error message. If you collect device logs or send errors
+  to a crash reporter, treat those keys as exposed and replace them.
+- **16 KB pages.** From February 1, 2027, Google Play
+  [does not accept updates](https://developer.android.com/guide/practices/page-sizes) without them for
+  apps that target Android 15 or newer. The native WireGuard libraries here are now aligned to 16 KB.
+  React Native's own libraries are too, from 0.77. Check your whole app with
+  [`npx so16k app-release.apk`](https://github.com/usama7365/so16k).
+- **React Native 0.72 is no longer supported.** Its Android build tools cannot process the new library.
+- Expo is now optional, so npm no longer installs it into apps that do not use it.
+
+## Limits
+
+- On iOS, `address` and `presharedKey` are not passed to the extension yet.
+- On iOS, the extension's bundle identifier must be `com.wireguardvpn.tunnel`.
+- One tunnel and one peer at a time.
 
 ## Troubleshooting
 
-### "The package 'react-native-wireguard-vpn' doesn't seem to be linked"
-Follow the [Linking checklist](#linking-checklist-if-you-see-doesnt-seem-to-be-linked) above. Ensure you have run `pod install`, rebuilt the app (not just reloaded), and are not using Expo Go.
+### "The package doesn't seem to be linked"
 
-### "Failed to set tunnel state: Bad address" / BackendException (Android)
-**BackendException** from `GoBackend.setState()` (or "Bad address") usually means the **interface address** is invalid. The config must use:
-- **`address`** (optional): your tunnel IP in CIDR form, e.g. `"10.64.0.1/32"`. If your provider gives an "Address" in the `[Interface]` section, use that. If omitted, the library uses `10.64.0.1/32`.
-- **`allowedIPs`**: only for *routing* (what traffic goes through the VPN), e.g. `["0.0.0.0/0", "::/0"]`. Use `::/0` for IPv6 default, not `::0/0`. Do **not** use `0.0.0.0/0` or `::/0` as the interface address.
+Run `pod install` in `ios`, then rebuild the app. Expo Go cannot load native modules: use a development
+build.
 
-From v1.0.16+, the library uses a proper interface address by default and surfaces the backend cause in the error message when possible.
+### "VPN_NOT_AUTHORIZED" (Android)
 
-### Android
-- Ensure your app has the necessary permissions granted
-- Check logcat for detailed error messages
-- Make sure the VPN service is properly declared in AndroidManifest.xml
+The user has not accepted Android's VPN dialog. See [Android](#android).
 
-### iOS
-- Verify Network Extension capability is properly configured
-- Check Xcode logs for detailed error messages
-- Ensure proper signing and provisioning profiles are set up
+### "Bad address" (Android)
+
+`address` is your own IP inside the tunnel, such as `10.64.0.2/32`: use the `Address` line from the
+`[Interface]` section your provider gives you. `allowedIPs` is what to route through the VPN, such as
+`0.0.0.0/0`. Do not swap them.
 
 ### `NEConfigurationErrorDomain Code=10` — "permission denied" (real device)
 
@@ -262,18 +226,21 @@ This comes from **iOS / Apple Developer**, not from JavaScript. Common fixes:
 
 6. **Team & signing** — Main app and extension must use the **same team**, correct **Signing Certificate**, and profiles that include Network Extension entitlements.
 
-## Example App
+## How it is tested
 
-Check out the example app in our [GitHub repository](https://github.com/usama7365/react-native-wireguard-vpn) for a complete implementation.
+Every change builds real apps on React Native 0.73, 0.76 and 0.89. The newest one runs on an Android
+emulator with 16 KB pages, where the tunnel is brought up and down, and the device log is searched for
+keys. The iOS code is not covered by these tests.
 
-## Contributing
+```sh
+npm install
+npm test
+```
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+Bug reports are welcome. Please remove your keys from any configuration you paste.
 
 ## License
 
-[MIT](https://github.com/usama7365/react-native-wireguard-vpn?tab=MIT-1-ov-file)
+[MIT](https://github.com/usama7365/react-native-wireguard-vpn/blob/main/LICENSE)
 
-## Support
-
-For bugs and feature requests, please [create an issue](https://github.com/usama7365/react-native-wireguard-vpn/issues) on our GitHub repository.
+WireGuard is a registered trademark of Jason A. Donenfeld. This project is not affiliated with it.

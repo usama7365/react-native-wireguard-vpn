@@ -11,8 +11,9 @@ async function run() {
     log('before', await WireGuard.getStatus());
     await WireGuard.connect({
       // Throwaway test keys. 192.0.2.1 is reserved for documentation, so nothing answers.
-      privateKey: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHn8=',
-      publicKey: 'HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw=',
+      privateKey: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=',
+      publicKey: 'ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM=',
+      presharedKey: 'QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=',
       serverAddress: '192.0.2.1',
       serverPort: 51820,
       address: '10.64.0.1/32',
@@ -23,6 +24,17 @@ async function run() {
     log('disconnected', await WireGuard.getStatus());
   } catch (error) {
     log('error', String(error));
+  }
+  try {
+    await WireGuard.connect({
+      privateKey: 'not-a-key-but-secret',
+      publicKey: 'x',
+      serverAddress: '192.0.2.1',
+      serverPort: 51820,
+      allowedIPs: ['10.64.0.0/24'],
+    });
+  } catch (error) {
+    log('badkey', String(error));
   }
   log('done', true);
 }
