@@ -27,8 +27,8 @@ await WireGuard.connect({
 - **Google Play's 16 KB page rule:** supported since 1.1.0
 - **Expo:** config plugin included (development builds, not Expo Go)
 
-> **Update to 1.1.0.** Earlier versions wrote the private key to the Android log, and their WireGuard
-> libraries do not support 16 KB pages. See [Upgrading](#upgrading-to-110).
+> **Update to 1.1.0.** Versions 1.0.10 to 1.0.22 wrote the private key to the Android log, and all older
+> versions lack 16 KB page support. See [Upgrading](#upgrading-to-110).
 
 ## Install
 
@@ -174,7 +174,7 @@ interface WireGuardStatus {
 
 ## Upgrading to 1.1.0
 
-- **Private keys were logged.** Up to 1.0.22, `connect()` printed the whole configuration to the Android
+- **Private keys were logged.** From 1.0.10 to 1.0.22, `connect()` printed the whole configuration to the Android
   log, and an invalid key was repeated in the error message. If you collect device logs or send errors
   to a crash reporter, treat those keys as exposed and replace them.
 - **16 KB pages.** From February 1, 2027, Google Play
