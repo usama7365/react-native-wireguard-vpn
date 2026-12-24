@@ -1,0 +1,86 @@
+name: Android
+on:
+  push:
+    branches: [main, 'fix/**']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  app:
+    name: RN ${{ matrix.rn }}, ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        rn: ['0.72.17', '0.76.9', '0.89.1']
+        package: [local, published]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: package
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Create an app that uses the package
+        run: |
+          case ${{ matrix.rn }} in
+            0.72.*) npx --yes react-native@${{ matrix.rn }} init Demo --version ${{ matrix.rn }} --skip-install ;;
+            *) npx --yes @react-native-community/cli@latest init Demo --version ${{ matrix.rn }} --skip-install --skip-git-init ;;
+          esac
+          if [ ${{ matrix.package }} = local ]; then
+            (cd package && npm pack --ignore-scripts --pack-destination ..)
+            spec=$(ls "$PWD"/react-native-wireguard-vpn-*.tgz)
+          else
+            spec=react-native-wireguard-vpn@1.0.22
+          fi
+          cd Demo
+          npm install --legacy-peer-deps --no-audit --no-fund
+          npm install --legacy-peer-deps --no-audit --no-fund "$spec"
+          cp ../package/.github/e2e/App.tsx App.tsx
+      - name: Build
+        working-directory: Demo/android
+        run: ./gradlew assembleRelease --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a,x86_64
+      - name: Check 16 KB page support
+        working-directory: Demo
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          npx --yes so16k "$apk" --json --all > report.json || true
+          node -e '
+            const all = require("./report.json").libraries;
+            for (const l of all) console.log(l.status, l.abi, l.path, l.detail || "");
+            const wg = all.filter((l) => /libwg/.test(l.path));
+            if (!wg.length) throw new Error("no WireGuard libraries in the APK");
+            if (wg.some((l) => /LOAD/.test(l.detail || ""))) throw new Error("WireGuard is not 16 KB aligned");
+          '
+      - uses: actions/upload-artifact@v4
+        if: matrix.rn == '0.89.1'
+        with:
+          name: apk-${{ matrix.package }}
+          path: Demo/android/app/build/outputs/apk/release/app-release.apk
+  tunnel:
+    name: Tunnel on a 16 KB emulator
+    needs: app
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk-local
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis_ps16k
+          arch: x86_64
+          script: bash .github/e2e/run.sh app-release.apk

@@ -56,5 +56,5 @@ android {
 dependencies {
     implementation "com.facebook.react:react-native:+"
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
-    implementation 'com.wireguard.android:tunnel:1.0.20211029'
+    implementation 'com.wireguard.android:tunnel:1.0.20250531'
 } 
